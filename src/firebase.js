@@ -434,5 +434,71 @@ export const dbService = {
         callback(list);
       });
     }
+  },
+
+  // 6. Create a new activity/workshop
+  createActivity: async (name, cap1900, cap1930, cap2000) => {
+    // Generate clean slug ID from name
+    const id = name.trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "") || "act_" + Date.now();
+
+    const activityData = {
+      name: name.trim(),
+      slots: {
+        "19-00": { time: "19:00", capacity: Number(cap1900), attendees: [] },
+        "19-30": { time: "19:30", capacity: Number(cap1930), attendees: [] },
+        "20-00": { time: "20:00", capacity: Number(cap2000), attendees: [] }
+      }
+    };
+
+    if (useMock) {
+      const activities = JSON.parse(localStorage.getItem("nde_activities"));
+      if (activities[id]) {
+        throw new Error("ACTIVITY_EXISTS");
+      }
+      activities[id] = { id, ...activityData };
+      localStorage.setItem("nde_activities", JSON.stringify(activities));
+      notifyMockListeners("activities");
+      return { id, ...activityData };
+    } else {
+      const docRef = doc(db, "activities", id);
+      await setDoc(docRef, activityData);
+      return { id, ...activityData };
+    }
+  },
+
+  // 7. Update activity/workshop name
+  updateActivityName: async (activityId, newName) => {
+    if (useMock) {
+      const activities = JSON.parse(localStorage.getItem("nde_activities"));
+      if (activities[activityId]) {
+        activities[activityId].name = newName.trim();
+        localStorage.setItem("nde_activities", JSON.stringify(activities));
+        notifyMockListeners("activities");
+        return true;
+      }
+      throw new Error("ACTIVITY_NOT_FOUND");
+    } else {
+      const docRef = doc(db, "activities", activityId);
+      await updateDoc(docRef, { name: newName.trim() });
+    }
+  },
+
+  // 8. Delete activity/workshop
+  deleteActivity: async (activityId) => {
+    if (useMock) {
+      const activities = JSON.parse(localStorage.getItem("nde_activities"));
+      if (activities[activityId]) {
+        delete activities[activityId];
+        localStorage.setItem("nde_activities", JSON.stringify(activities));
+        notifyMockListeners("activities");
+        return true;
+      }
+      throw new Error("ACTIVITY_NOT_FOUND");
+    } else {
+      const docRef = doc(db, "activities", activityId);
+      await deleteDoc(docRef);
+    }
   }
 };

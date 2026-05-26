@@ -18,7 +18,8 @@ import {
   Info, 
   Printer, 
   Plus, 
-  X 
+  X,
+  Edit
 } from "lucide-react";
 import { dbService } from "./firebase";
 import { translations } from "./translations";
@@ -74,6 +75,16 @@ function App() {
 
   // Edit capacity state
   const [editingCapacity, setEditingCapacity] = useState({}); // { 'activityId-slotKey': value }
+
+  // Workshop CRUD state
+  const [showAddWorkshopForm, setShowAddWorkshopForm] = useState(false);
+  const [newWorkshopName, setNewWorkshopName] = useState("");
+  const [newCap1900, setNewCap1900] = useState(30);
+  const [newCap1930, setNewCap1930] = useState(30);
+  const [newCap2000, setNewCap2000] = useState(30);
+  const [editingWorkshopId, setEditingWorkshopId] = useState(null);
+  const [editingWorkshopName, setEditingWorkshopName] = useState("");
+  const [crudError, setCrudError] = useState("");
 
   // --- Firebase Real-time listeners ---
   useEffect(() => {
@@ -284,6 +295,70 @@ function App() {
         await dbService.deleteRegistration(reg.id, reg.studentName, reg.schedule);
       } catch (err) {
         alert("Error eliminant inscripció.");
+      }
+    }
+  };
+
+  // --- Workshop CRUD Action Handlers ---
+  const handleAddWorkshop = async (e) => {
+    e.preventDefault();
+    setCrudError("");
+    if (!newWorkshopName.trim()) return;
+
+    try {
+      await dbService.createActivity(
+        newWorkshopName.trim(),
+        newCap1900,
+        newCap1930,
+        newCap2000
+      );
+      setNewWorkshopName("");
+      setNewCap1900(30);
+      setNewCap1930(30);
+      setNewCap2000(30);
+      setShowAddWorkshopForm(false);
+    } catch (err) {
+      if (err.message === "ACTIVITY_EXISTS") {
+        setCrudError(lang === "ca" ? "Ja existeix un taller amb aquest nom." : "Ya existe un taller con este nombre.");
+      } else {
+        setCrudError(lang === "ca" ? "Error creant el taller." : "Error creando el taller.");
+      }
+    }
+  };
+
+  const handleUpdateWorkshopName = async (activityId) => {
+    if (!editingWorkshopName.trim()) return;
+    try {
+      await dbService.updateActivityName(activityId, editingWorkshopName.trim());
+      setEditingWorkshopId(null);
+      setEditingWorkshopName("");
+    } catch (err) {
+      alert("Error actualitzant nom.");
+    }
+  };
+
+  const handleDeleteWorkshop = async (act) => {
+    let totalAttendees = 0;
+    Object.values(act.slots || {}).forEach(s => {
+      totalAttendees += (s.attendees || []).length;
+    });
+
+    let confirmMsg = "";
+    if (totalAttendees > 0) {
+      confirmMsg = lang === "ca"
+        ? `ATENCIÓ CRÍTICA: Hi ha ${totalAttendees} infants inscrits en aquest taller ("${act.name.split(" / ")[0]}"). Si l'elimines, aquests infants perdran aquest taller de la seva agenda i quedaran buits.\n\nEstàs completament segur que vols eliminar aquest taller?`
+        : `ATENCIÓN CRÍTICA: Hay ${totalAttendees} niños inscritos en este taller ("${act.name.split(" / ")[1] || act.name}"). Si lo eliminas, estos niños perderán este taller de su agenda y quedará vacío.\n\n¿Estás completamente seguro de que deseas eliminar este taller?`;
+    } else {
+      confirmMsg = lang === "ca"
+        ? `Estàs segur que vols eliminar el taller "${act.name.split(" / ")[0]}"?`
+        : `¿Estás seguro de que deseas eliminar el taller "${act.name.split(" / ")[1] || act.name}"?`;
+    }
+
+    if (window.confirm(confirmMsg)) {
+      try {
+        await dbService.deleteActivity(act.id);
+      } catch (err) {
+        alert("Error eliminant el taller.");
       }
     }
   };
@@ -1070,16 +1145,155 @@ function App() {
           {/* -------------------- TAB: CAPACITIES AND SLOTS MANAGEMENT -------------------- */}
           {adminTab === "capacities" && (
             <div className="animate-fadeIn">
-              <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem", marginBottom: "1.5rem" }}>
-                {lang === "ca" 
-                  ? "Modifica l'aforament dels tallers en temps real. El canvi s'aplica immediatament per als pares." 
-                  : "Modifica el aforo de los talleres en tiempo real. El cambio se aplica inmediatamente para los padres."}
-              </p>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1.5rem", flexWrap: "wrap", gap: "1rem" }}>
+                <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem", margin: 0 }}>
+                  {lang === "ca" 
+                    ? "Gestiona els cursos, afegeix-ne de nous, modifica els noms o aforaments en temps real." 
+                    : "Gestiona los cursos, añade nuevos, modifica los nombres o aforos en tiempo real."}
+                </p>
+                <button 
+                  onClick={() => setShowAddWorkshopForm(!showAddWorkshopForm)} 
+                  className="btn-secondary"
+                  style={{ background: showAddWorkshopForm ? "rgba(239, 68, 68, 0.1)" : "rgba(139, 92, 246, 0.1)", borderColor: showAddWorkshopForm ? "rgba(239, 68, 68, 0.3)" : "rgba(139, 92, 246, 0.3)", color: showAddWorkshopForm ? "var(--color-danger)" : "var(--color-secondary)", padding: "0.5rem 1rem", borderRadius: "10px", display: "flex", alignItems: "center", gap: "0.5rem" }}
+                >
+                  {showAddWorkshopForm ? <X size={16} /> : <Plus size={16} />}
+                  <span>{showAddWorkshopForm ? (lang === "ca" ? "Cancel·lar" : "Cancelar") : (lang === "ca" ? "Nou Taller" : "Nuevo Taller")}</span>
+                </button>
+              </div>
+
+              {/* Add New Workshop Form Box */}
+              {showAddWorkshopForm && (
+                <div className="glass-panel animate-fadeIn" style={{ padding: "1.5rem", borderRadius: "16px", marginBottom: "2rem", border: "1px solid var(--border-glass-glow)" }}>
+                  <h4 style={{ color: "var(--color-secondary)", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <Plus size={18} />
+                    <span>{lang === "ca" ? "Afegir Nou Taller" : "Añadir Nuevo Taller"}</span>
+                  </h4>
+                  
+                  <form onSubmit={handleAddWorkshop}>
+                    <div className="form-group" style={{ marginBottom: "1.25rem" }}>
+                      <label className="form-label" style={{ fontSize: "0.75rem" }}>
+                        {lang === "ca" ? "Nom del Taller (s'aconsella format 'Valencià / Castellà'):" : "Nombre del Taller (se aconseja formato 'Valenciano / Castellano'):"}
+                      </label>
+                      <input 
+                        type="text" 
+                        className="input-text"
+                        placeholder="Ex. Robòtica / Robótica"
+                        value={newWorkshopName}
+                        onChange={(e) => setNewWorkshopName(e.target.value)}
+                        required
+                        style={{ padding: "0.75rem 1rem", fontSize: "0.95rem" }}
+                      />
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "1rem", marginBottom: "1.5rem" }}>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo 19:00 h</label>
+                        <input 
+                          type="number" 
+                          min="1" 
+                          max="100" 
+                          className="input-text" 
+                          value={newCap1900} 
+                          onChange={(e) => setNewCap1900(e.target.value)} 
+                          required
+                          style={{ padding: "0.6rem", fontSize: "0.95rem", textAlign: "center" }}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo 19:30 h</label>
+                        <input 
+                          type="number" 
+                          min="1" 
+                          max="100" 
+                          className="input-text" 
+                          value={newCap1930} 
+                          onChange={(e) => setNewCap1930(e.target.value)} 
+                          required
+                          style={{ padding: "0.6rem", fontSize: "0.95rem", textAlign: "center" }}
+                        />
+                      </div>
+                      <div className="form-group" style={{ marginBottom: 0 }}>
+                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo 20:00 h</label>
+                        <input 
+                          type="number" 
+                          min="1" 
+                          max="100" 
+                          className="input-text" 
+                          value={newCap2000} 
+                          onChange={(e) => setNewCap2000(e.target.value)} 
+                          required
+                          style={{ padding: "0.6rem", fontSize: "0.95rem", textAlign: "center" }}
+                        />
+                      </div>
+                    </div>
+
+                    {crudError && (
+                      <p style={{ color: "var(--color-danger)", marginBottom: "1rem", fontWeight: 600, fontSize: "0.85rem" }}>{crudError}</p>
+                    )}
+
+                    <button type="submit" className="btn-primary" style={{ padding: "0.75rem" }}>
+                      <Plus size={16} />
+                      <span>{lang === "ca" ? "Guardar Taller" : "Guardar Taller"}</span>
+                    </button>
+                  </form>
+                </div>
+              )}
 
               <div className="settings-workshop-list">
                 {activities.map(act => (
-                  <div key={act.id} className="settings-workshop-card">
-                    <h4>{lang === "ca" ? act.name.split(" / ")[0] : act.name.split(" / ")[1] || act.name}</h4>
+                  <div key={act.id} className="settings-workshop-card" style={{ display: "flex", flexDirection: "column", justifyContent: "space-between" }}>
+                    <div>
+                      {editingWorkshopId === act.id ? (
+                        <div style={{ display: "flex", gap: "0.5rem", marginBottom: "1rem", alignItems: "center" }}>
+                          <input 
+                            type="text" 
+                            className="input-text"
+                            value={editingWorkshopName}
+                            onChange={(e) => setEditingWorkshopName(e.target.value)}
+                            style={{ padding: "0.4rem 0.6rem", fontSize: "0.9rem", flexGrow: 1 }}
+                            autoFocus
+                          />
+                          <button 
+                            onClick={() => handleUpdateWorkshopName(act.id)}
+                            className="btn-secondary"
+                            style={{ padding: "0.4rem", borderRadius: "6px", background: "var(--color-success)", color: "white", borderColor: "transparent" }}
+                          >
+                            <CheckCircle size={14} />
+                          </button>
+                          <button 
+                            onClick={() => { setEditingWorkshopId(null); setEditingWorkshopName(""); }}
+                            className="btn-secondary"
+                            style={{ padding: "0.4rem", borderRadius: "6px", background: "rgba(255,255,255,0.05)" }}
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      ) : (
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1rem", borderBottom: "1px solid var(--border-glass)", paddingBottom: "0.5rem" }}>
+                          <h4 style={{ margin: 0, border: "none", padding: 0, fontSize: "1.1rem" }}>
+                            {lang === "ca" ? act.name.split(" / ")[0] : act.name.split(" / ")[1] || act.name}
+                          </h4>
+                          <div style={{ display: "flex", gap: "0.35rem" }}>
+                            <button 
+                              onClick={() => { setEditingWorkshopId(act.id); setEditingWorkshopName(act.name); }}
+                              className="btn-secondary"
+                              style={{ padding: "0.3rem", borderRadius: "6px", fontSize: "0.75rem", border: "none" }}
+                              title={lang === "ca" ? "Editar Nom" : "Editar Nombre"}
+                            >
+                              <Edit size={12} style={{ color: "var(--text-muted)" }} />
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteWorkshop(act)}
+                              className="btn-secondary"
+                              style={{ padding: "0.3rem", borderRadius: "6px", fontSize: "0.75rem", border: "none" }}
+                              title={lang === "ca" ? "Eliminar Taller" : "Eliminar Taller"}
+                            >
+                              <Trash2 size={12} style={{ color: "var(--color-danger)" }} />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
                     
                     <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
                       {Object.values(act.slots || {}).map(slot => {
@@ -1089,10 +1303,10 @@ function App() {
 
                         return (
                           <div key={slot.time} className="settings-slot-row">
-                            <span style={{ fontWeight: 600, color: "var(--color-secondary)" }}>{slot.time} h</span>
+                            <span style={{ fontWeight: 600, color: "var(--color-secondary)", fontSize: "0.9rem" }}>{slot.time} h</span>
                             
                             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                              <span style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                              <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>
                                 {slot.attendees.length} /
                               </span>
                               <input 
@@ -1105,6 +1319,7 @@ function App() {
                                   ...editingCapacity,
                                   [`${act.id}-${slotKey}`]: e.target.value
                                 })}
+                                style={{ padding: "0.25rem 0.4rem", fontSize: "0.85rem" }}
                               />
                               {editVal !== undefined && editVal !== slot.capacity && (
                                 <button 
