@@ -1436,8 +1436,11 @@ function App() {
       )}
 
       {/* Elegant cosmic footer */}
-      <footer style={{ marginTop: "3rem", padding: "1.5rem 0", borderTop: "1px solid rgba(255,255,255,0.05)", textAlign: "center", color: "var(--text-muted)", fontSize: "0.85rem" }}>
-        <p>© {new Date().getFullYear()} - {t.title} - Ajuntament de les Estreles & Escola Colegi</p>
+      <footer style={{ marginTop: "3rem", padding: "1.5rem 0", borderTop: "1px solid rgba(255,255,255,0.05)", textAlign: "center", color: "var(--text-muted)", fontSize: "0.85rem", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+        <p>© {new Date().getFullYear()} - {t.title} - Ajuntament de les Estreles & Escola Colegi ✨</p>
+        <p style={{ fontSize: "0.75rem", opacity: 0.8 }}>
+          {lang === "ca" ? "Fet amb ❤️ per als infants de l'escola" : "Hecho con ❤️ para los niños y niñas de la escuela"}
+        </p>
       </footer>
     </div>
   );
