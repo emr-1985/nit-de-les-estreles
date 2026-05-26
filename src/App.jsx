@@ -161,6 +161,33 @@ function App() {
     }, 1200); // Elegant latency for stellar calculations UI
   };
 
+  // Sync to Google Sheet Webhook utility
+  const syncToGoogleSheets = (fullName, matchedSchedule, url) => {
+    if (!url) return;
+    const slot1900 = matchedSchedule.find(s => s.time === "19:00")?.activityName.split(" / ")[0] || "-";
+    const slot1930 = matchedSchedule.find(s => s.time === "19:30")?.activityName.split(" / ")[0] || "-";
+    const slot2000 = matchedSchedule.find(s => s.time === "20:00")?.activityName.split(" / ")[0] || "-";
+    const parts = fullName.trim().split(" ");
+    const name = parts[0] || "";
+    const surname = parts.slice(1).join(" ") || "";
+
+    fetch(url, {
+      method: "POST",
+      mode: "no-cors",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        timestamp: new Date().toLocaleString(),
+        name: name,
+        surname: surname,
+        slot1900: slot1900,
+        slot1930: slot1930,
+        slot2000: slot2000
+      })
+    }).catch(err => console.warn("Google Sheet sync failed:", err));
+  };
+
   // Confirm schedule and write to DB via transactional security
   const handleConfirmRegistration = async () => {
     setIsSubmitting(true);
@@ -184,6 +211,11 @@ function App() {
       setMatchedSchedule(null);
       
       setScreen("success");
+
+      // Post-registration Google Sheets sync
+      if (settings?.googleSheetsUrl) {
+        syncToGoogleSheets(fullName, matchedSchedule, settings.googleSheetsUrl);
+      }
     } catch (error) {
       console.error("Error committing registration:", error);
       if (error.message === "REGISTRATION_CLOSED") {
@@ -330,6 +362,11 @@ function App() {
         { activityId: "", time: "19:30" },
         { activityId: "", time: "20:00" }
       ]);
+
+      // Post-registration Google Sheets sync
+      if (settings?.googleSheetsUrl) {
+        syncToGoogleSheets(fullName, matchedSlots, settings.googleSheetsUrl);
+      }
     } catch (error) {
       if (error.message === "DOUBLE_REGISTRATION") {
         setManualError(lang === "ca" ? "Aquest infant ja està inscrit." : "Este niño ya está inscrito.");
@@ -833,35 +870,62 @@ function App() {
             </div>
           </div>
 
-          {/* ON/OFF Web Toggle Panel */}
+          {/* ON/OFF Web Toggle Panel & Google Sheet Integration */}
           {settings && (
-            <div className="admin-toolbar">
-              <div className="toggle-wrapper">
-                <span>{t.adminSystemStatus}:</span>
-                <span style={{ 
-                  color: settings.registrationActive ? "var(--color-success)" : "var(--color-danger)",
-                  background: settings.registrationActive ? "rgba(16, 185, 129, 0.1)" : "rgba(239, 68, 68, 0.1)",
-                  padding: "0.25rem 0.65rem",
-                  borderRadius: "6px",
-                  fontSize: "0.85rem",
-                  fontWeight: 800
-                }}>
-                  {settings.registrationActive ? t.adminStatusActive : t.adminStatusInactive}
-                </span>
+            <div style={{ display: "flex", flexDirection: "column", gap: "1rem", marginBottom: "2rem" }}>
+              <div className="admin-toolbar" style={{ margin: 0 }}>
+                <div className="toggle-wrapper">
+                  <span>{t.adminSystemStatus}:</span>
+                  <span style={{ 
+                    color: settings.registrationActive ? "var(--color-success)" : "var(--color-danger)",
+                    background: settings.registrationActive ? "rgba(16, 185, 129, 0.1)" : "rgba(239, 68, 68, 0.1)",
+                    padding: "0.25rem 0.65rem",
+                    borderRadius: "6px",
+                    fontSize: "0.85rem",
+                    fontWeight: 800
+                  }}>
+                    {settings.registrationActive ? t.adminStatusActive : t.adminStatusInactive}
+                  </span>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+                  {/* Switch button */}
+                  <label className="switch">
+                    <input 
+                      type="checkbox" 
+                      checked={settings.registrationActive} 
+                      onChange={(e) => dbService.updateSettings({ registrationActive: e.target.checked })}
+                    />
+                    <span className="slider"></span>
+                  </label>
+                  <span style={{ fontSize: "0.9rem", color: "var(--text-secondary)" }}>
+                    {settings.registrationActive ? t.adminToggleInactive : t.adminToggleActive}
+                  </span>
+                </div>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-                {/* Switch button */}
-                <label className="switch">
+              {/* Google Sheets Sync Webhook input */}
+              <div style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid var(--border-glass)", padding: "1.25rem", borderRadius: "16px", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <FileSpreadsheet size={16} style={{ color: "var(--color-secondary)" }} />
+                  <span style={{ fontWeight: 700, fontSize: "0.95rem" }}>
+                    {lang === "ca" ? "Sincronització en temps real amb Google Sheets (Drive)" : "Sincronización en tiempo real con Google Sheets (Drive)"}
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: "1rem", width: "100%" }}>
                   <input 
-                    type="checkbox" 
-                    checked={settings.registrationActive} 
-                    onChange={(e) => dbService.updateSettings(e.target.checked)}
+                    type="url" 
+                    className="input-text" 
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    value={settings.googleSheetsUrl || ""}
+                    onChange={(e) => dbService.updateSettings({ googleSheetsUrl: e.target.value })}
+                    style={{ padding: "0.6rem 1rem", fontSize: "0.9rem", flexGrow: 1 }}
                   />
-                  <span className="slider"></span>
-                </label>
-                <span style={{ fontSize: "0.9rem", color: "var(--text-secondary)" }}>
-                  {settings.registrationActive ? t.adminToggleInactive : t.adminToggleActive}
+                </div>
+                <span style={{ fontSize: "0.85rem", color: "var(--text-muted)", lineHeight: 1.4 }}>
+                  {lang === "ca" 
+                    ? "Enganxa la URL de la teva Apps Script publicada com a aplicació web per enviar les inscripcions al teu Google Drive a l'instant." 
+                    : "Pega la URL de tu Apps Script publicada como aplicación web para enviar las inscripciones a tu Google Drive al instante."}
                 </span>
               </div>
             </div>

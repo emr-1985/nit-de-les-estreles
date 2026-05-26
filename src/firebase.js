@@ -142,21 +142,17 @@ export const dbService = {
     }
   },
 
-  // Update system ON/OFF state
-  updateSettings: async (active, text = "") => {
+  // Update system ON/OFF state and configurations
+  updateSettings: async (settingsObject) => {
     if (useMock) {
       const data = JSON.parse(localStorage.getItem("nde_settings"));
-      data.registrationActive = active;
-      if (text) data.placeholderText = text;
-      localStorage.setItem("nde_settings", JSON.stringify(data));
+      const updated = { ...data, ...settingsObject };
+      localStorage.setItem("nde_settings", JSON.stringify(updated));
       notifyMockListeners("settings");
       return true;
     } else {
       const docRef = doc(db, "settings", "config");
-      await updateDoc(docRef, { 
-        registrationActive: active,
-        ...(text && { placeholderText: text })
-      });
+      await setDoc(docRef, settingsObject, { merge: true });
     }
   },
 
