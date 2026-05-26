@@ -39,18 +39,26 @@ const firebaseConfig = {
 let db = null;
 let useMock = true;
 
-// Initialize Firebase if configured
-if (firebaseConfig.apiKey && firebaseConfig.apiKey !== "") {
-  try {
-    const app = getApps().length === 0 ? initializeApp(firebaseConfig) : getApps()[0];
-    db = getFirestore(app);
-    useMock = false;
-    console.log("🔥 Connected to Firebase Firestore!");
-  } catch (error) {
-    console.warn("⚠️ Failed to initialize real Firebase, falling back to Simulated DB:", error);
+// Dynamic firebase initialization supporting Firebase Hosting automatic parameters
+export const initFirebase = (config) => {
+  const finalConfig = config || (firebaseConfig.apiKey ? firebaseConfig : null);
+  if (finalConfig && finalConfig.apiKey) {
+    try {
+      const app = getApps().length === 0 ? initializeApp(finalConfig) : getApps()[0];
+      db = getFirestore(app);
+      useMock = false;
+      console.log("🔥 Connected to Firebase Firestore in Cloud!");
+    } catch (error) {
+      console.warn("⚠️ Failed to initialize real Firebase:", error);
+    }
+  } else {
+    console.log("ℹ️ Using LocalStorage simulated database.");
   }
-} else {
-  console.log("ℹ️ No Firebase API key found in environment. Falling back to Simulated DB.");
+};
+
+// Immediate init attempt with env variables if present
+if (firebaseConfig.apiKey) {
+  initFirebase();
 }
 
 // ---------------------------------------------------------
