@@ -1,7 +1,7 @@
 export const translations = {
   ca: {
     // General
-    title: "Nit de les Estreles",
+    title: "Nit de les Estreles - Manuel Antón",
     subtitle: "Inscripció de Tallers",
     loading: "Carregant dades estel·lars...",
     teacherNotice: "Si tens qualsevol dubte o problema, consulta al personal docent. Un mestre podrà fer la teva inscripció manualment.",
@@ -93,7 +93,7 @@ export const translations = {
   },
   es: {
     // General
-    title: "Nit de les Estreles",
+    title: "Nit de les Estreles - Manuel Antón",
     subtitle: "Inscripción de Talleres",
     loading: "Cargando datos estelares...",
     teacherNotice: "Si tienes cualquier duda o problema, consulta al personal docente. Un maestro podrá realizar tu inscripción manualmente.",
