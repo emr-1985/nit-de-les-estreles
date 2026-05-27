@@ -73,6 +73,14 @@ function App() {
   const [manualError, setManualError] = useState("");
   const [manualSuccessMsg, setManualSuccessMsg] = useState("");
 
+  // Configuration slot times state
+  const [slot1Time, setSlot1Time] = useState("19:00");
+  const [slot2Time, setSlot2Time] = useState("19:30");
+  const [slot3Time, setSlot3Time] = useState("20:00");
+  const [isSavingTimes, setIsSavingTimes] = useState(false);
+  const [timesError, setTimesError] = useState("");
+  const [timesSuccess, setTimesSuccess] = useState("");
+
   // Edit capacity state
   const [editingCapacity, setEditingCapacity] = useState({}); // { 'activityId-slotKey': value }
 
@@ -126,6 +134,22 @@ function App() {
     }
   }, [settings, activities]);
 
+  // Synchronize slot times states with settings loaded from DB
+  useEffect(() => {
+    if (settings) {
+      const times = settings.slotTimes || ["19:00", "19:30", "20:00"];
+      setSlot1Time(times[0] || "19:00");
+      setSlot2Time(times[1] || "19:30");
+      setSlot3Time(times[2] || "20:00");
+
+      setManualSchedule([
+        { activityId: "", time: times[0] || "19:00" },
+        { activityId: "", time: times[1] || "19:30" },
+        { activityId: "", time: times[2] || "20:00" }
+      ]);
+    }
+  }, [settings]);
+
   // --- Registration Logic ---
 
   // Handle choosing/clicking a favorite workshop card
@@ -175,9 +199,9 @@ function App() {
   // Sync to Google Sheet Webhook utility
   const syncToGoogleSheets = (fullName, matchedSchedule, url) => {
     if (!url) return;
-    const slot1900 = matchedSchedule.find(s => s.time === "19:00")?.activityName.split(" / ")[0] || "-";
-    const slot1930 = matchedSchedule.find(s => s.time === "19:30")?.activityName.split(" / ")[0] || "-";
-    const slot2000 = matchedSchedule.find(s => s.time === "20:00")?.activityName.split(" / ")[0] || "-";
+    const slot1900 = matchedSchedule[0]?.activityName.split(" / ")[0] || "-";
+    const slot1930 = matchedSchedule[1]?.activityName.split(" / ")[0] || "-";
+    const slot2000 = matchedSchedule[2]?.activityName.split(" / ")[0] || "-";
     const parts = fullName.trim().split(" ");
     const name = parts[0] || "";
     const surname = parts.slice(1).join(" ") || "";
@@ -310,7 +334,8 @@ function App() {
         newWorkshopName.trim(),
         newCap1900,
         newCap1930,
-        newCap2000
+        newCap2000,
+        settings?.slotTimes || ["19:00", "19:30", "20:00"]
       );
       setNewWorkshopName("");
       setNewCap1900(30);
@@ -343,22 +368,30 @@ function App() {
       totalAttendees += (s.attendees || []).length;
     });
 
-    let confirmMsg = "";
     if (totalAttendees > 0) {
-      confirmMsg = lang === "ca"
-        ? `ATENCIÓ CRÍTICA: Hi ha ${totalAttendees} infants inscrits en aquest taller ("${act.name.split(" / ")[0]}"). Si l'elimines, aquests infants perdran aquest taller de la seva agenda i quedaran buits.\n\nEstàs completament segur que vols eliminar aquest taller?`
-        : `ATENCIÓN CRÍTICA: Hay ${totalAttendees} niños inscritos en este taller ("${act.name.split(" / ")[1] || act.name}"). Si lo eliminas, estos niños perderán este taller de su agenda y quedará vacío.\n\n¿Estás completamente seguro de que deseas eliminar este taller?`;
-    } else {
-      confirmMsg = lang === "ca"
-        ? `Estàs segur que vols eliminar el taller "${act.name.split(" / ")[0]}"?`
-        : `¿Estás seguro de que deseas eliminar el taller "${act.name.split(" / ")[1] || act.name}"?`;
+      const errorMsg = lang === "ca"
+        ? `No es pot eliminar el taller "${act.name.split(" / ")[0]}" perquè hi ha ${totalAttendees} infants inscrits. Allibera les seves places primer.`
+        : `No se puede eliminar el taller "${act.name.split(" / ")[1] || act.name}" porque hay ${totalAttendees} niños inscritos. Libera sus plazas primero.`;
+      alert(errorMsg);
+      return;
     }
+
+    const confirmMsg = lang === "ca"
+      ? `Estàs segur que vols eliminar el taller "${act.name.split(" / ")[0]}"?`
+      : `¿Estás seguro de que deseas eliminar el taller "${act.name.split(" / ")[1] || act.name}"?`;
 
     if (window.confirm(confirmMsg)) {
       try {
         await dbService.deleteActivity(act.id);
       } catch (err) {
-        alert("Error eliminant el taller.");
+        if (err.message === "HAS_REGISTRATIONS") {
+          const errorMsg = lang === "ca"
+            ? "No es pot eliminar el taller perquè té inscripcions actives."
+            : "No se puede eliminar el taller porque tiene inscripciones activas.";
+          alert(errorMsg);
+        } else {
+          alert(lang === "ca" ? "Error eliminant el taller." : "Error al eliminar el taller.");
+        }
       }
     }
   };
@@ -433,9 +466,9 @@ function App() {
       setManualName("");
       setManualSurname("");
       setManualSchedule([
-        { activityId: "", time: "19:00" },
-        { activityId: "", time: "19:30" },
-        { activityId: "", time: "20:00" }
+        { activityId: "", time: settings?.slotTimes?.[0] || "19:00" },
+        { activityId: "", time: settings?.slotTimes?.[1] || "19:30" },
+        { activityId: "", time: settings?.slotTimes?.[2] || "20:00" }
       ]);
 
       // Post-registration Google Sheets sync
@@ -453,6 +486,46 @@ function App() {
     }
   };
 
+  // Save dynamic slot times to settings, activities, and registrations
+  const handleSaveSlotTimes = async () => {
+    setTimesError("");
+    setTimesSuccess("");
+
+    // Validate inputs
+    const t1 = slot1Time.trim();
+    const t2 = slot2Time.trim();
+    const t3 = slot3Time.trim();
+
+    if (!t1 || !t2 || !t3) {
+      setTimesError(lang === "ca" ? "Has d'introduir els tres horaris." : "Debes introducir los tres horarios.");
+      return;
+    }
+
+    // Time string format regex: HH:MM
+    const timeRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/;
+    if (!timeRegex.test(t1) || !timeRegex.test(t2) || !timeRegex.test(t3)) {
+      setTimesError(lang === "ca" ? "El format dels horaris ha de ser HH:MM (ex. 19:00)." : "El formato de los horarios debe ser HH:MM (ej. 19:00).");
+      return;
+    }
+
+    if (t1 === t2 || t1 === t3 || t2 === t3) {
+      setTimesError(lang === "ca" ? "Els horaris no es poden repetir." : "Los horarios no se pueden repetir.");
+      return;
+    }
+
+    setIsSavingTimes(true);
+    try {
+      await dbService.updateSlotTimes([t1, t2, t3]);
+      setTimesSuccess(lang === "ca" ? "Horaris actualitzats amb èxit!" : "¡Horarios actualizados con éxito!");
+      setTimeout(() => setTimesSuccess(""), 4000);
+    } catch (err) {
+      console.error("Error saving slot times:", err);
+      setTimesError(lang === "ca" ? "Error al desar els horaris." : "Error al guardar los horarios.");
+    } finally {
+      setIsSavingTimes(false);
+    }
+  };
+
   // --- Export to CSV (Excel) ---
   const handleExportCSV = () => {
     // Header columns
@@ -460,16 +533,16 @@ function App() {
       lang === "ca" ? "Nom" : "Nombre",
       lang === "ca" ? "Cognoms" : "Apellidos",
       lang === "ca" ? "Data Registre" : "Fecha Registro",
-      lang === "ca" ? "Taller 19:00" : "Taller 19:00",
-      lang === "ca" ? "Taller 19:30" : "Taller 19:30",
-      lang === "ca" ? "Taller 20:00" : "Taller 20:00"
+      lang === "ca" ? `Taller ${settings?.slotTimes?.[0] || "19:00"}` : `Taller ${settings?.slotTimes?.[0] || "19:00"}`,
+      lang === "ca" ? `Taller ${settings?.slotTimes?.[1] || "19:30"}` : `Taller ${settings?.slotTimes?.[1] || "19:30"}`,
+      lang === "ca" ? `Taller ${settings?.slotTimes?.[2] || "20:00"}` : `Taller ${settings?.slotTimes?.[2] || "20:00"}`
     ];
 
     const rows = registrations.map(reg => {
-      // Map matched slots to their respective timeslots
-      const slot1900 = reg.schedule.find(s => s.time === "19:00")?.activityName.split(" / ")[0] || "-";
-      const slot1930 = reg.schedule.find(s => s.time === "19:30")?.activityName.split(" / ")[0] || "-";
-      const slot2000 = reg.schedule.find(s => s.time === "20:00")?.activityName.split(" / ")[0] || "-";
+      // Map matched slots by index (sorted chronologically)
+      const slot1900 = reg.schedule[0]?.activityName.split(" / ")[0] || "-";
+      const slot1930 = reg.schedule[1]?.activityName.split(" / ")[0] || "-";
+      const slot2000 = reg.schedule[2]?.activityName.split(" / ")[0] || "-";
 
       // Split name and surname
       const parts = reg.studentName.split(" ");
@@ -1003,6 +1076,65 @@ function App() {
                     : "Pega la URL de tu Apps Script publicada como aplicación web para enviar las inscripciones a tu Google Drive al instante."}
                 </span>
               </div>
+
+              {/* Slot Times Configuration */}
+              <div style={{ background: "rgba(255, 255, 255, 0.02)", border: "1px solid var(--border-glass)", padding: "1.25rem", borderRadius: "16px", display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                  <Calendar size={16} style={{ color: "var(--color-secondary)" }} />
+                  <span style={{ fontWeight: 700, fontSize: "0.95rem" }}>
+                    {lang === "ca" ? "Configuració d'Horaris dels Tallers" : "Configuración de Horarios de los Talleres"}
+                  </span>
+                </div>
+                <div style={{ display: "flex", gap: "1rem", flexWrap: "wrap", alignItems: "flex-end" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", flex: 1, minWidth: "100px" }}>
+                    <label style={{ fontSize: "0.75rem", color: "var(--text-muted)", fontWeight: 600 }}>Taller 1</label>
+                    <input 
+                      type="text" 
+                      className="input-text" 
+                      value={slot1Time} 
+                      onChange={(e) => setSlot1Time(e.target.value)}
+                      placeholder="19:00"
+                      style={{ padding: "0.5rem 0.75rem", fontSize: "0.9rem", textAlign: "center" }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", flex: 1, minWidth: "100px" }}>
+                    <label style={{ fontSize: "0.75rem", color: "var(--text-muted)", fontWeight: 600 }}>Taller 2</label>
+                    <input 
+                      type="text" 
+                      className="input-text" 
+                      value={slot2Time} 
+                      onChange={(e) => setSlot2Time(e.target.value)}
+                      placeholder="19:30"
+                      style={{ padding: "0.5rem 0.75rem", fontSize: "0.9rem", textAlign: "center" }}
+                    />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem", flex: 1, minWidth: "100px" }}>
+                    <label style={{ fontSize: "0.75rem", color: "var(--text-muted)", fontWeight: 600 }}>Taller 3</label>
+                    <input 
+                      type="text" 
+                      className="input-text" 
+                      value={slot3Time} 
+                      onChange={(e) => setSlot3Time(e.target.value)}
+                      placeholder="20:00"
+                      style={{ padding: "0.5rem 0.75rem", fontSize: "0.9rem", textAlign: "center" }}
+                    />
+                  </div>
+                  <button 
+                    onClick={handleSaveSlotTimes}
+                    className="btn-primary" 
+                    style={{ padding: "0.5rem 1rem", fontSize: "0.85rem", height: "38px", minWidth: "140px" }}
+                    disabled={isSavingTimes}
+                  >
+                    {isSavingTimes ? (lang === "ca" ? "Guardant..." : "Guardando...") : (lang === "ca" ? "Actualitzar Horaris" : "Actualizar Horarios")}
+                  </button>
+                </div>
+                {timesError && (
+                  <span style={{ fontSize: "0.85rem", color: "var(--color-danger)", fontWeight: 600, display: "block", marginTop: "0.25rem" }}>{timesError}</span>
+                )}
+                {timesSuccess && (
+                  <span style={{ fontSize: "0.85rem", color: "var(--color-success)", fontWeight: 600, display: "block", marginTop: "0.25rem" }}>{timesSuccess}</span>
+                )}
+              </div>
             </div>
           )}
 
@@ -1096,9 +1228,9 @@ function App() {
                   <thead>
                     <tr>
                       <th>{t.tableHeaderName}</th>
-                      <th>19:00 h</th>
-                      <th>19:30 h</th>
-                      <th>20:00 h</th>
+                      <th>{settings?.slotTimes?.[0] || "19:00"} h</th>
+                      <th>{settings?.slotTimes?.[1] || "19:30"} h</th>
+                      <th>{settings?.slotTimes?.[2] || "20:00"} h</th>
                       <th>{t.tableHeaderRegTime}</th>
                       <th style={{ textAlign: "center" }}>{t.tableHeaderActions}</th>
                     </tr>
@@ -1112,9 +1244,9 @@ function App() {
                       </tr>
                     ) : (
                       filteredRegs.map(reg => {
-                        const s1900 = reg.schedule.find(s => s.time === "19:00")?.activityName || "-";
-                        const s1930 = reg.schedule.find(s => s.time === "19:30")?.activityName || "-";
-                        const s2000 = reg.schedule.find(s => s.time === "20:00")?.activityName || "-";
+                        const s1900 = reg.schedule[0]?.activityName || "-";
+                        const s1930 = reg.schedule[1]?.activityName || "-";
+                        const s2000 = reg.schedule[2]?.activityName || "-";
 
                         return (
                           <tr key={reg.id}>
@@ -1187,7 +1319,7 @@ function App() {
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "1rem", marginBottom: "1.5rem" }}>
                       <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo 19:00 h</label>
+                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo {settings?.slotTimes?.[0] || "19:00"} h</label>
                         <input 
                           type="number" 
                           min="1" 
@@ -1200,7 +1332,7 @@ function App() {
                         />
                       </div>
                       <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo 19:30 h</label>
+                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo {settings?.slotTimes?.[1] || "19:30"} h</label>
                         <input 
                           type="number" 
                           min="1" 
@@ -1213,7 +1345,7 @@ function App() {
                         />
                       </div>
                       <div className="form-group" style={{ marginBottom: 0 }}>
-                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo 20:00 h</label>
+                        <label className="form-label" style={{ fontSize: "0.75rem" }}>Aforo {settings?.slotTimes?.[2] || "20:00"} h</label>
                         <input 
                           type="number" 
                           min="1" 

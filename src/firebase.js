@@ -396,23 +396,30 @@ export const dbService = {
       const studentUniqueRef = doc(db, "registered_students", cleanedName.toLowerCase());
 
       await runTransaction(db, async (transaction) => {
-        // 1. Delete student uniqueness lock
-        transaction.delete(studentUniqueRef);
-        // 2. Delete registration record
-        transaction.delete(regRef);
-
-        // 3. Remove student from all activity slots
+        // 1. READ phase: Read all activity snaps first
+        const snaps = [];
         for (const match of matchedSlots) {
           const actRef = doc(db, "activities", match.activityId);
           const actSnap = await transaction.get(actRef);
-          if (actSnap.exists()) {
-            const actData = actSnap.data();
-            const slotKey = match.time.replace(":", "-");
+          snaps.push({ match, actRef, snap: actSnap });
+        }
+
+        // 2. WRITE phase: Perform deletions
+        // Delete student uniqueness lock
+        transaction.delete(studentUniqueRef);
+        // Delete registration record
+        transaction.delete(regRef);
+
+        // Update activity slots
+        for (const item of snaps) {
+          if (item.snap.exists()) {
+            const actData = item.snap.data();
+            const slotKey = item.match.time.replace(":", "-");
             if (actData.slots?.[slotKey]) {
               actData.slots[slotKey].attendees = actData.slots[slotKey].attendees.filter(
                 name => name.toLowerCase() !== cleanedName.toLowerCase()
               );
-              transaction.update(actRef, { slots: actData.slots });
+              transaction.update(item.actRef, { slots: actData.slots });
             }
           }
         }
@@ -445,18 +452,26 @@ export const dbService = {
   },
 
   // 6. Create a new activity/workshop
-  createActivity: async (name, cap1900, cap1930, cap2000) => {
+  createActivity: async (name, cap1900, cap1930, cap2000, times = ["19:00", "19:30", "20:00"]) => {
     // Generate clean slug ID from name
     const id = name.trim().toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/(^-|-$)/g, "") || "act_" + Date.now();
 
+    const t1 = times[0] || "19:00";
+    const t2 = times[1] || "19:30";
+    const t3 = times[2] || "20:00";
+
+    const k1 = t1.replace(":", "-");
+    const k2 = t2.replace(":", "-");
+    const k3 = t3.replace(":", "-");
+
     const activityData = {
       name: name.trim(),
       slots: {
-        "19-00": { time: "19:00", capacity: Number(cap1900), attendees: [] },
-        "19-30": { time: "19:30", capacity: Number(cap1930), attendees: [] },
-        "20-00": { time: "20:00", capacity: Number(cap2000), attendees: [] }
+        [k1]: { time: t1, capacity: Number(cap1900), attendees: [] },
+        [k2]: { time: t2, capacity: Number(cap1930), attendees: [] },
+        [k3]: { time: t3, capacity: Number(cap2000), attendees: [] }
       }
     };
 
@@ -497,16 +512,156 @@ export const dbService = {
   deleteActivity: async (activityId) => {
     if (useMock) {
       const activities = JSON.parse(localStorage.getItem("nde_activities"));
-      if (activities[activityId]) {
+      const act = activities[activityId];
+      if (act) {
+        let hasAttendees = false;
+        Object.values(act.slots || {}).forEach(slot => {
+          if (slot.attendees && slot.attendees.length > 0) {
+            hasAttendees = true;
+          }
+        });
+        if (hasAttendees) {
+          throw new Error("HAS_REGISTRATIONS");
+        }
         delete activities[activityId];
         localStorage.setItem("nde_activities", JSON.stringify(activities));
         notifyMockListeners("activities");
         return true;
       }
       throw new Error("ACTIVITY_NOT_FOUND");
+    }
+  },
+
+  // 9. Update slot times dynamically across settings, activities, and registrations
+  updateSlotTimes: async (newTimes) => {
+    if (useMock) {
+      const settings = JSON.parse(localStorage.getItem("nde_settings"));
+      const oldTimes = settings.slotTimes || ["19:00", "19:30", "20:00"];
+      
+      // Update settings
+      settings.slotTimes = newTimes;
+      localStorage.setItem("nde_settings", JSON.stringify(settings));
+
+      // Update activities
+      const activities = JSON.parse(localStorage.getItem("nde_activities"));
+      Object.keys(activities).forEach(id => {
+        const act = activities[id];
+        const newSlots = {};
+        
+        // Map old slots chronologically to new times
+        const oldSlots = Object.values(act.slots).sort((a, b) => a.time.localeCompare(b.time));
+        newTimes.forEach((time, index) => {
+          const key = time.replace(":", "-");
+          const oldSlot = oldSlots[index] || { capacity: 30, attendees: [] };
+          newSlots[key] = {
+            time: time,
+            capacity: oldSlot.capacity,
+            attendees: oldSlot.attendees
+          };
+        });
+        
+        act.slots = newSlots;
+      });
+      localStorage.setItem("nde_activities", JSON.stringify(activities));
+
+      // Update registrations
+      const registrations = JSON.parse(localStorage.getItem("nde_registrations"));
+      registrations.forEach(reg => {
+        if (reg.schedule) {
+          reg.schedule.forEach(slot => {
+            const timeIndex = oldTimes.indexOf(slot.time);
+            if (timeIndex !== -1 && newTimes[timeIndex]) {
+              slot.time = newTimes[timeIndex];
+            }
+          });
+        }
+      });
+      localStorage.setItem("nde_registrations", JSON.stringify(registrations));
+
+      notifyMockListeners("settings");
+      notifyMockListeners("activities");
+      notifyMockListeners("registrations");
+      return true;
     } else {
-      const docRef = doc(db, "activities", activityId);
-      await deleteDoc(docRef);
+      const settingsRef = doc(db, "settings", "config");
+      const activitiesCol = collection(db, "activities");
+      const registrationsCol = collection(db, "registrations");
+
+      // 1. Fetch activities and registrations outside transaction to get their IDs
+      const activitiesSnap = await getDocs(activitiesCol);
+      const activityIds = [];
+      activitiesSnap.forEach(snap => activityIds.push(snap.id));
+
+      const registrationsSnap = await getDocs(registrationsCol);
+      const registrationIds = [];
+      registrationsSnap.forEach(snap => registrationIds.push(snap.id));
+
+      // 2. Start transaction
+      await runTransaction(db, async (transaction) => {
+        // A. Read settings
+        const settingsSnap = await transaction.get(settingsRef);
+        const oldTimes = settingsSnap.exists() && settingsSnap.data().slotTimes 
+          ? settingsSnap.data().slotTimes 
+          : ["19:00", "19:30", "20:00"];
+
+        // B. Read all activities by reference
+        const activitiesData = [];
+        for (const id of activityIds) {
+          const ref = doc(db, "activities", id);
+          const snap = await transaction.get(ref);
+          if (snap.exists()) {
+            activitiesData.push({ ref, data: snap.data() });
+          }
+        }
+
+        // C. Read all registrations by reference
+        const registrationsData = [];
+        for (const id of registrationIds) {
+          const ref = doc(db, "registrations", id);
+          const snap = await transaction.get(ref);
+          if (snap.exists()) {
+            registrationsData.push({ ref, data: snap.data() });
+          }
+        }
+
+        // D. Perform Writes
+        // 1. Update settings
+        transaction.set(settingsRef, { slotTimes: newTimes }, { merge: true });
+
+        // 2. Update activities slots
+        activitiesData.forEach(item => {
+          const newSlots = {};
+          const oldSlots = Object.values(item.data.slots || {}).sort((a, b) => a.time.localeCompare(b.time));
+          newTimes.forEach((time, index) => {
+            const key = time.replace(":", "-");
+            const oldSlot = oldSlots[index] || { capacity: 30, attendees: [] };
+            newSlots[key] = {
+              time: time,
+              capacity: oldSlot.capacity,
+              attendees: oldSlot.attendees
+            };
+          });
+          transaction.update(item.ref, { slots: newSlots });
+        });
+
+        // 3. Update registrations schedules
+        registrationsData.forEach(item => {
+          const regData = item.data;
+          let changed = false;
+          if (regData.schedule) {
+            regData.schedule.forEach(slot => {
+              const timeIndex = oldTimes.indexOf(slot.time);
+              if (timeIndex !== -1 && newTimes[timeIndex]) {
+                slot.time = newTimes[timeIndex];
+                changed = true;
+              }
+            });
+          }
+          if (changed) {
+            transaction.update(item.ref, { schedule: regData.schedule });
+          }
+        });
+      });
     }
   }
 };
